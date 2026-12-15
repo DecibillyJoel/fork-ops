@@ -48,6 +48,14 @@ jobs:
           ref: "v1"
           path: "ops"
 
+      - name: "Set the git identity"
+        id: identity
+        working-directory: fork
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - name: "Read the fork config"
         id: config
         working-directory: fork
