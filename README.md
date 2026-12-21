@@ -1,6 +1,6 @@
 # fork-ops
 
-A reusable GitHub Actions workflow that merges the newest upstream release into your fork, raises the version, and publishes a release.
+A reusable GitHub Actions workflow that merges the newest upstream release or branch commits into your fork, raises the version, and publishes a release.
 
 ## What it does
 
@@ -43,11 +43,24 @@ The caller declares no secret. It passes `secrets: inherit`, and the job never a
 
 ## Use
 
+The workflow runs in one of two modes:
+
+- Release mode: `upstreamBranch` is empty. The workflow merges an upstream release tag.
+- Branch mode: `upstreamBranch` names an upstream branch. The workflow merges new commits from that branch. The `tag` and `force` inputs do not apply.
+
+In release mode, do these steps:
+
 1. Open your fork on GitHub and select the **Actions** tab.
 2. Select **Sync from upstream** and then **Run workflow**.
 3. Enter a `tag` to merge one upstream release. Leave it blank to take the newest upstream release.
 4. Set `force` only to publish over an existing release for the same base.
 5. Select **Run workflow**.
+
+In branch mode, do these steps:
+
+1. Open your fork on GitHub and select the **Actions** tab.
+2. Select **Sync from upstream** and then **Run workflow**.
+3. Leave the inputs empty and select **Run workflow**.
 
 The scheduled run uses the cron `17 7 * * *` and takes no input.
 

@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveConflicts } from "../scripts/resolve-version-conflicts.mjs";
+
+const tempDirs = [];
+
+test.after(() => {
+  for (const dir of tempDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
 
@@ -17,6 +25,7 @@ const addFiles = (root, files, side) => {
 
 const conflictRepo = (extra = {}) => {
   const root = mkdtempSync(join(tmpdir(), "fork-ops-merge-"));
+  tempDirs.push(root);
   git(root, "init", "-b", "main");
   git(root, "config", "user.email", "t@example.com");
   git(root, "config", "user.name", "t");
@@ -75,4 +84,25 @@ test("refuses a conflicted path outside the allowlist", () => {
     () => resolveConflicts({ root, config }),
     (error) => error.exitCode === 3 && /src\//.test(error.message),
   );
+});
+
+test("the CLI exits 3 for a conflicted path outside the allowlist", () => {
+  const root = conflictRepo({ "src/index.ts": "source" });
+  mkdirSync(join(root, ".github"), { recursive: true });
+  writeFileSync(
+    join(root, ".github", "fork-release.json"),
+    JSON.stringify({
+      upstream: "owner/upstream",
+      tagFormat: "v{version}",
+      versionFields: [
+        { path: "manifest.json", field: "version" },
+        { path: "package.json", field: "version" },
+      ],
+      lockfile: "none",
+    }),
+  );
+  const script = join(import.meta.dirname, "..", "scripts", "resolve-version-conflicts.mjs");
+  const result = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 3);
+  assert.match(result.stderr, /src\/index\.ts/);
 });

@@ -1,13 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reindentJson } from "../scripts/reindent-json.mjs";
 import { detectIndent } from "../scripts/write-version.mjs";
 
+const tempDirs = [];
+
+test.after(() => {
+  for (const dir of tempDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const pair = (source, target) => {
   const root = mkdtempSync(join(tmpdir(), "fork-ops-reindent-"));
+  tempDirs.push(root);
   const sourcePath = join(root, "source.json");
   const targetPath = join(root, "target.json");
   writeFileSync(sourcePath, source);
