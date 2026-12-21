@@ -69,3 +69,28 @@ test("a YAML file with no version line throws", () => {
     /plugin\.yaml/,
   );
 });
+
+test("keeps the tab indentation of the existing JSON files", () => {
+  const manifest = '{\n\t"version": "0.1.2",\n\t"minAppVersion": "1.7.2"\n}\n';
+  const versions = '{\n\t"0.1.2": "1.7.2"\n}\n';
+  const root = repo({ "manifest.json": manifest, "versions.json": versions });
+  writeVersion({
+    root,
+    config: {
+      versionFields: [
+        { path: "manifest.json", field: "version" },
+        { path: "versions.json", addEntry: true },
+      ],
+    },
+    version: "0.1.3-fork.1",
+    minAppVersion: "1.7.2",
+  });
+  assert.equal(readFileSync(join(root, "manifest.json"), "utf8"), '{\n\t"version": "0.1.3-fork.1",\n\t"minAppVersion": "1.7.2"\n}\n');
+  assert.equal(readFileSync(join(root, "versions.json"), "utf8"), '{\n\t"0.1.2": "1.7.2",\n\t"0.1.3-fork.1": "1.7.2"\n}\n');
+});
+
+test("keeps the two-space indentation of the existing JSON files", () => {
+  const root = repo({ "package.json": '{\n  "version": "0.1.2"\n}\n' });
+  writeVersion({ root, config: { versionFields: [{ path: "package.json", field: "version" }] }, version: "0.1.3-fork.1" });
+  assert.equal(readFileSync(join(root, "package.json"), "utf8"), '{\n  "version": "0.1.3-fork.1"\n}\n');
+});

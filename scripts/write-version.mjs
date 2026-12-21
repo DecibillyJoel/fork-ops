@@ -11,7 +11,7 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-function readJson(root, path) {
+function readJsonWithText(root, path) {
   let text;
   try {
     text = readFileSync(join(root, path), "utf8");
@@ -19,14 +19,27 @@ function readJson(root, path) {
     throw new Error(`Cannot read ${path}: ${error.message}`);
   }
   try {
-    return JSON.parse(text);
+    return { object: JSON.parse(text), text };
   } catch (error) {
     throw new Error(`Cannot parse ${path} as JSON: ${error.message}`);
   }
 }
 
-function writeJson(root, path, value) {
-  writeFileSync(join(root, path), `${JSON.stringify(value, null, 2)}\n`);
+function readJson(root, path) {
+  return readJsonWithText(root, path).object;
+}
+
+export function detectIndent(text) {
+  const line = /^([ \t]+)\S/m.exec(text);
+  if (line === null) {
+    return "  ";
+  }
+  return line[1].startsWith("\t") ? "\t" : " ".repeat(line[1].length);
+}
+
+function writeJson(root, path, value, originalText) {
+  const indent = originalText === undefined ? "  " : detectIndent(originalText);
+  writeFileSync(join(root, path), `${JSON.stringify(value, null, indent)}\n`);
 }
 
 function setJsonField(object, field, version, path) {
@@ -68,18 +81,18 @@ function applyEntry(root, entry, version, minAppVersion) {
     if (typeof minAppVersion !== "string" || minAppVersion === "") {
       throw new Error(`minAppVersion is required to add an entry to ${entry.path}`);
     }
-    const object = readJson(root, entry.path);
+    const { object, text } = readJsonWithText(root, entry.path);
     object[version] = minAppVersion;
-    writeJson(root, entry.path, object);
+    writeJson(root, entry.path, object, text);
     return;
   }
   if (isYaml(entry.path)) {
     setYamlVersion(root, entry.path, version);
     return;
   }
-  const object = readJson(root, entry.path);
+  const { object, text } = readJsonWithText(root, entry.path);
   setJsonField(object, entry.field, version, entry.path);
-  writeJson(root, entry.path, object);
+  writeJson(root, entry.path, object, text);
 }
 
 export function writeVersion({ root = process.cwd(), config, version, minAppVersion } = {}) {

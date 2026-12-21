@@ -227,7 +227,14 @@ jobs:
           set -euo pipefail
           case "$LOCKFILE" in
             package-lock.json)
+              original="$RUNNER_TEMP/package-lock.original.json"
+              if [ -f package-lock.json ]; then
+                cp package-lock.json "$original"
+              fi
               npm install --package-lock-only --ignore-scripts
+              if [ -f "$original" ]; then
+                node ../ops/scripts/reindent-json.mjs package-lock.json "$original"
+              fi
               ;;
             pnpm-lock.yaml)
               corepack enable
