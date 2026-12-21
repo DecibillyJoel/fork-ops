@@ -12,7 +12,7 @@ This workflow does that on a daily schedule or on demand. Each fork copies two s
 - It writes a fork version such as `2.1.3-fork.1` into your version files.
 - It runs your build, test and pack commands. A failure stops the run before any commit or tag exists.
 - It tags the release and publishes it with assets.
-- It opens one issue when it cannot merge, and comments on that issue on later failures.
+- It writes the reason on the run summary page when it cannot merge.
 
 ## Install
 
@@ -83,13 +83,13 @@ An old `v.06-fork.1` tag reads as `6.0.0-fork.1`. It outranks every `0.6.x-fork.
 
 ## Troubleshooting
 
-The workflow writes this issue only on a merge conflict or an allowlist rejection:
+A failed run writes the reason to its summary page. A merge conflict writes the heading below and the list of conflicted paths:
 
 ```
-Upstream sync problem: <upstream-tag>
+## Upstream sync problem: <upstream-tag>
 ```
 
-The body holds the conflicted paths. A later run comments on the open issue with the same title. A build failure opens no issue, because the run shows the failure.
+A merge that fails for another reason writes the exit code and the last lines of the git output. Every failed run also writes its own URL.
 
 ## Repository layout
 

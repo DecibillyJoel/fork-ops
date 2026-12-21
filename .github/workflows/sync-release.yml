@@ -17,7 +17,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 # Serialization lives in the caller file, not here. A caller that declares
 # concurrency and then calls a reusable workflow that declares the same group
@@ -175,11 +174,18 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          git merge --no-commit --no-ff "refs/forkops/${TAG}"
-          merge_code=$?
+          git merge --no-commit --no-ff "refs/forkops/${TAG}" 2>&1 | tee "$RUNNER_TEMP/merge.txt"
+          merge_code=${PIPESTATUS[0]}
           set -e
           if [ "$merge_code" -ne 0 ] && [ -z "$(git diff --name-only --diff-filter=U)" ]; then
             echo "::error::The merge failed without a conflict."
+            {
+              echo "The merge failed with exit code ${merge_code} and no conflicted path."
+              echo ""
+              echo '```'
+              tail -n 25 "$RUNNER_TEMP/merge.txt"
+              echo '```'
+            } > "$RUNNER_TEMP/failure.txt"
             exit "$merge_code"
           fi
           if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
@@ -344,35 +350,28 @@ jobs:
           fi
           gh release create "$TAG_TAG" --title "$TAG_TAG" --notes-file "$notes" "${assets[@]}"
 
-      - name: "Report the conflict"
+      - name: "Report the failure"
         id: report_problem
         if: failure()
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ ! -f "$RUNNER_TEMP/conflicts.txt" ]; then
-            echo "No conflict report to make."
-            exit 0
+          summary="$GITHUB_STEP_SUMMARY"
+          echo "## Upstream sync problem: ${TAG:-unknown}" >> "$summary"
+          echo "" >> "$summary"
+          if [ -f "$RUNNER_TEMP/failure.txt" ]; then
+            cat "$RUNNER_TEMP/failure.txt" >> "$summary"
+            echo "" >> "$summary"
           fi
-          title="Upstream sync problem: ${TAG}"
-          paths=$(cat "$RUNNER_TEMP/conflicts.txt")
-          existing=$(gh issue list --state open --limit 100 --json number,title \
-            --jq '.[] | "\(.number)\t\(.title)"' \
-            | awk -F '\t' -v title="$title" '$2 == title { print $1; exit }')
-          write_body() {
-            echo "@me"
-            echo ""
-            echo "Conflicting paths:"
-            echo '```'
-            echo "$paths"
-            echo '```'
-            echo ""
-            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          }
-          if [ -n "$existing" ]; then
-            write_body | gh issue comment "$existing" --body-file -
-          else
-            write_body | gh issue create --title "$title" --body-file -
+          if [ -f "$RUNNER_TEMP/conflicts.txt" ]; then
+            {
+              echo "Conflicting paths:"
+              echo '```'
+              cat "$RUNNER_TEMP/conflicts.txt"
+              echo '```'
+              echo ""
+            } >> "$summary"
           fi
+          echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$summary"
+          echo "Wrote the report to the run summary."
