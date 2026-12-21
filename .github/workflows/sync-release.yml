@@ -43,6 +43,7 @@ jobs:
         id: checkout_ops
         uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" # v4
         with:
+          persist-credentials: false
           repository: "DecibillyJoel/fork-ops"
           ref: "v1"
           path: "ops"
@@ -305,10 +306,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG_TAG: ${{ steps.plan.outputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           git tag -f "$TAG_TAG"
-          branch="${{ github.event.repository.default_branch }}"
+          branch="${DEFAULT_BRANCH:-}"
           if [ -z "$branch" ]; then
             branch=$(gh api "repos/${REPO}" --jq .default_branch)
           fi
