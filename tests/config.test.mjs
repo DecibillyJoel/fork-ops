@@ -21,6 +21,11 @@ test("accepts a complete config and defaults the empty keys", () => {
   assert.equal(config.lockfile, "package-lock.json");
 });
 
+test("accepts upstreamBranch and defaults it to an empty string", () => {
+  assert.equal(validateConfig(base).upstreamBranch, "");
+  assert.equal(validateConfig({ ...base, upstreamBranch: "main" }).upstreamBranch, "main");
+});
+
 test("accepts an empty versionFields list and lockfile none", () => {
   const config = validateConfig({ ...base, versionFields: [], lockfile: "none" });
   assert.deepEqual(config.versionFields, []);

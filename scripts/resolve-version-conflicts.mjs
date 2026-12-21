@@ -1,24 +1,20 @@
-// Resolves merge conflicts in the version files, then sets the fork version.
+// Resolves merge conflicts in the version files.
 //
 // Only the configured versionFields paths and the configured lockfile are
-// touched. Each one is merged three ways: the base stage, the fork side and
-// the upstream side. The fork side wins a real conflict, so fork-only fields
-// (author, repository URLs) survive and upstream dependency bumps still land.
+// touched. Each conflicted file is merged three ways: the base stage, the
+// fork side and the upstream side. The fork side wins a real conflict, so
+// fork-only fields (author, repository URLs) survive and upstream dependency
+// bumps still land. This script does not compute or write a version.
 //
 // A conflicted path outside that allowlist stops the run with exit code 3.
-// A merged manifest.json without minAppVersion stops the run with exit code 1.
 //
-// Prints the resolved version on success.
+// Prints the resolved paths on success.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
-import { nextForkVersion } from "./fork-version.mjs";
-import { writeVersion } from "./write-version.mjs";
-
-const USAGE = "Usage: resolve-version-conflicts.mjs <base-version>";
 
 const readStage = (root, stage, file) => {
   try {
@@ -74,56 +70,28 @@ function readLines(root, args) {
     .filter((line) => line !== "");
 }
 
-function readJson(root, path) {
-  return JSON.parse(readFileSync(join(root, path), "utf8"));
-}
-
-function manifestPath(config) {
-  const entry = (config?.versionFields ?? []).find((field) => field.path.split("/").pop() === "manifest.json");
-  return entry === undefined ? "manifest.json" : entry.path;
-}
-
-export function resolveConflicts({ root = process.cwd(), config, base } = {}) {
+export function resolveConflicts({ root = process.cwd(), config } = {}) {
   const allowed = allowlist(config);
+  const conflicted = readLines(root, ["diff", "--name-only", "--diff-filter=U"]);
 
-  for (const path of readLines(root, ["diff", "--name-only", "--diff-filter=U"])) {
+  for (const path of conflicted) {
     if (!allowed.includes(path)) {
       throw coded(`Conflicted path outside the allowlist: ${path}`, 3);
     }
   }
 
-  const mergedFiles = {};
+  const resolved = [];
 
-  for (const path of allowed) {
+  for (const path of conflicted) {
     const ancestor = readStage(root, 1, path);
     const ours = readStage(root, 2, path);
     const theirs = readStage(root, 3, path);
-
-    if (ancestor === undefined && ours === undefined && theirs === undefined) continue;
-
-    mergedFiles[path] = mergeJson(ancestor, ours ?? {}, theirs ?? {});
-  }
-
-  for (const [path, merged] of Object.entries(mergedFiles)) {
+    const merged = mergeJson(ancestor, ours ?? {}, theirs ?? {});
     writeFileSync(join(root, path), JSON.stringify(merged, null, "\t"));
+    resolved.push(path);
   }
 
-  const manifest = readJson(root, manifestPath(config));
-  const minAppVersion = manifest.minAppVersion;
-
-  if (typeof minAppVersion !== "string") {
-    throw coded("The merged manifest.json has no minAppVersion.", 1);
-  }
-
-  const version = nextForkVersion({
-    base,
-    tags: readLines(root, ["tag", "-l"]),
-    current: typeof manifest.version === "string" ? manifest.version : "",
-  });
-
-  writeVersion({ root, config, version, minAppVersion });
-
-  return version;
+  return resolved;
 }
 
 function fail(message, exitCode = 1) {
@@ -131,20 +99,17 @@ function fail(message, exitCode = 1) {
   process.exitCode = exitCode;
 }
 
-function main(argv) {
-  const [base] = argv;
-  if (base === undefined) {
-    fail(USAGE, 2);
-    return;
-  }
+function main() {
   try {
     const config = loadConfig();
-    console.log(resolveConflicts({ config, base }));
+    for (const path of resolveConflicts({ config })) {
+      console.log(path);
+    }
   } catch (error) {
     fail(error.message, error.exitCode ?? 1);
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2));
+  main();
 }

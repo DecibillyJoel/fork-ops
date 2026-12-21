@@ -4,7 +4,7 @@ import { join } from "node:path";
 export const CONFIG_PATH = ".github/fork-release.json";
 
 const LOCKFILES = ["package-lock.json", "pnpm-lock.yaml", "none"];
-const STRING_KEYS = ["install", "test", "build", "pack", "nodeVersion"];
+const STRING_KEYS = ["install", "test", "build", "pack", "nodeVersion", "upstreamBranch"];
 const UPSTREAM_PATTERN = /^[\w.-]+\/[\w.-]+$/;
 
 function fail(message) {
@@ -59,6 +59,7 @@ export function validateConfig(raw) {
   const source = raw ?? {};
   const config = {
     upstream: source.upstream ?? "",
+    upstreamBranch: source.upstreamBranch ?? "",
     tagFormat: source.tagFormat ?? "",
     versionFields: source.versionFields ?? [],
     lockfile: source.lockfile ?? "",

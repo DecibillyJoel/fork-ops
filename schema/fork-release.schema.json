@@ -11,6 +11,9 @@
       "type": "string",
       "pattern": "^[\\w.-]+/[\\w.-]+$"
     },
+    "upstreamBranch": {
+      "type": "string"
+    },
     "tagFormat": {
       "type": "string",
       "pattern": "^[^{}]*\\{version\\}[^{}]*$"

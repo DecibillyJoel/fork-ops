@@ -48,6 +48,15 @@ jobs:
           ref: "v1"
           path: "ops"
 
+      - name: "Check out the repo-ops scripts"
+        id: checkout_repo_ops
+        uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" # v4
+        with:
+          persist-credentials: false
+          repository: "DecibillyJoel/repo-ops"
+          ref: "v1"
+          path: "repo-ops"
+
       - name: "Set the git identity"
         id: identity
         working-directory: fork
@@ -69,8 +78,8 @@ jobs:
           {
             echo "node_version=$(jq -r .nodeVersion "$config")"
             echo "upstream=$(jq -r .upstream "$config")"
+            echo "upstream_branch=$(jq -r '.upstreamBranch // ""' "$config")"
             echo "tag_format=$(jq -r .tagFormat "$config")"
-            echo "lockfile=$(jq -r .lockfile "$config")"
           } >> "$GITHUB_OUTPUT"
 
       - name: "Set up Node"
@@ -84,31 +93,55 @@ jobs:
         working-directory: ops
         run: npm ci
 
-      - name: "Resolve the upstream tag"
-        id: resolve_upstream_tag
+      - name: "Install the repo-ops scripts"
+        id: install_repo_ops
+        working-directory: repo-ops
+        run: npm ci
+
+      - name: "Resolve the upstream target"
+        id: resolve_upstream
         working-directory: fork
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM: ${{ steps.config.outputs.upstream }}
+          UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-}"
-          if [ -z "$tag" ]; then
-            tag=$(gh api "repos/${UPSTREAM}/releases/latest" --jq .tag_name)
-          fi
-          echo "Upstream tag: ${tag}"
-          git fetch --no-tags "https://github.com/${UPSTREAM}" "+refs/tags/${tag}:refs/forkops/${tag}"
-          if git merge-base --is-ancestor "refs/forkops/${tag}" HEAD; then
-            merged="true"
+          if [ -n "$UPSTREAM_BRANCH" ]; then
+            git fetch --no-tags "https://github.com/${UPSTREAM}" "+refs/heads/${UPSTREAM_BRANCH}:refs/forkops/branch"
+            if git merge-base --is-ancestor "refs/forkops/branch" HEAD; then
+              changed="false"
+            else
+              changed="true"
+            fi
+            {
+              echo "merged=false"
+              echo "changed=${changed}"
+              echo "target_ref=refs/forkops/branch"
+              echo "upstream_label=${UPSTREAM_BRANCH}"
+            } >> "$GITHUB_OUTPUT"
           else
-            merged="false"
+            tag="${INPUT_TAG:-}"
+            if [ -z "$tag" ]; then
+              tag=$(gh api "repos/${UPSTREAM}/releases/latest" --jq .tag_name)
+            fi
+            echo "Upstream tag: ${tag}"
+            git fetch --no-tags "https://github.com/${UPSTREAM}" "+refs/tags/${tag}:refs/forkops/${tag}"
+            if git merge-base --is-ancestor "refs/forkops/${tag}" HEAD; then
+              merged="true"
+            else
+              merged="false"
+            fi
+            base=$(node ../ops/scripts/normalize-tag.mjs --base "$tag")
+            {
+              echo "tag=${tag}"
+              echo "merged=${merged}"
+              echo "changed=true"
+              echo "base=${base}"
+              echo "target_ref=refs/forkops/${tag}"
+              echo "upstream_label=${tag}"
+            } >> "$GITHUB_OUTPUT"
           fi
-          base=$(node ../ops/scripts/normalize-tag.mjs --base "$tag")
-          {
-            echo "tag=${tag}"
-            echo "merged=${merged}"
-            echo "base=${base}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: "Plan the release"
         id: plan
@@ -116,11 +149,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM: ${{ steps.config.outputs.upstream }}
-          UPSTREAM_TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
-          MERGED: ${{ steps.resolve_upstream_tag.outputs.merged }}
+          UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
+          UPSTREAM_TAG: ${{ steps.resolve_upstream.outputs.tag }}
+          MERGED: ${{ steps.resolve_upstream.outputs.merged }}
+          CHANGED: ${{ steps.resolve_upstream.outputs.changed }}
           TAG_FORMAT: ${{ steps.config.outputs.tag_format }}
         run: |
           set -euo pipefail
+          if [ -n "$UPSTREAM_BRANCH" ]; then
+            if [ "$CHANGED" != "true" ]; then
+              {
+                echo "action=skip"
+                echo "version="
+                echo "tag="
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            plan=$(node ../repo-ops/scripts/version-plan.mjs --bump fork)
+            {
+              echo "action=sync"
+              echo "version=$(jq -r '.version' <<<"$plan")"
+              echo "tag=$(jq -r '.tag' <<<"$plan")"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           config=".github/fork-release.json"
           current_version=""
           version_path=$(jq -r '.versionFields[] | select(has("field")) | .path' "$config" | head -n 1)
@@ -154,28 +206,31 @@ jobs:
             echo "tag=$(jq -r .tag "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
 
-      - name: "Stop when the release already exists"
+      - name: "Stop when there is no work"
         id: skip
         if: steps.plan.outputs.action == 'skip'
         env:
           TAG_TAG: ${{ steps.plan.outputs.tag }}
-          BASE: ${{ steps.resolve_upstream_tag.outputs.base }}
+          BASE: ${{ steps.resolve_upstream.outputs.base }}
+          UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
         run: |
           set -euo pipefail
-          echo "::notice::Already released ${TAG_TAG} for base ${BASE}"
+          if [ -n "$UPSTREAM_BRANCH" ]; then
+            echo "::notice::No new commits on upstream branch ${UPSTREAM_BRANCH}."
+          else
+            echo "::notice::Already released ${TAG_TAG} for base ${BASE}"
+          fi
 
-      - name: "Merge the upstream release"
+      - name: "Merge the upstream target"
         id: merge
-        if: steps.plan.outputs.action != 'skip' && steps.resolve_upstream_tag.outputs.merged != 'true'
+        if: steps.plan.outputs.action != 'skip' && steps.resolve_upstream.outputs.merged != 'true'
         working-directory: fork
         env:
-          TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
-          BASE: ${{ steps.resolve_upstream_tag.outputs.base }}
-          VERSION: ${{ steps.plan.outputs.version }}
+          TARGET_REF: ${{ steps.resolve_upstream.outputs.target_ref }}
         run: |
           set -euo pipefail
           set +e
-          git merge --no-commit --no-ff "refs/forkops/${TAG}" 2>&1 | tee "$RUNNER_TEMP/merge.txt"
+          git merge --no-commit --no-ff "$TARGET_REF" 2>&1 | tee "$RUNNER_TEMP/merge.txt"
           merge_code=${PIPESTATUS[0]}
           set -e
           if [ "$merge_code" -ne 0 ] && [ -z "$(git diff --name-only --diff-filter=U)" ]; then
@@ -192,7 +247,7 @@ jobs:
           if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
             echo "The merge conflicted. Resolving the version files."
             set +e
-            node ../ops/scripts/resolve-version-conflicts.mjs "$BASE"
+            node ../ops/scripts/resolve-version-conflicts.mjs
             code=$?
             set -e
             if [ "$code" -eq 3 ]; then
@@ -204,48 +259,17 @@ jobs:
               echo "::error::The version file resolver failed with exit code ${code}."
               exit "$code"
             fi
-          else
-            node ../ops/scripts/write-version.mjs "$VERSION"
           fi
 
-      - name: "Write the version when the merge is already an ancestor"
+      - name: "Write the version"
         id: write_version
-        if: steps.plan.outputs.action != 'skip' && steps.resolve_upstream_tag.outputs.merged == 'true'
+        if: steps.plan.outputs.action != 'skip'
         working-directory: fork
         env:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           set -euo pipefail
-          node ../ops/scripts/write-version.mjs "$VERSION"
-
-      - name: "Refresh the lock file"
-        id: lockfile
-        if: steps.plan.outputs.action != 'skip' && steps.config.outputs.lockfile != 'none'
-        working-directory: fork
-        env:
-          LOCKFILE: ${{ steps.config.outputs.lockfile }}
-        run: |
-          set -euo pipefail
-          case "$LOCKFILE" in
-            package-lock.json)
-              original="$RUNNER_TEMP/package-lock.original.json"
-              if [ -f package-lock.json ]; then
-                cp package-lock.json "$original"
-              fi
-              npm install --package-lock-only --ignore-scripts
-              if [ -f "$original" ]; then
-                node ../ops/scripts/reindent-json.mjs package-lock.json "$original"
-              fi
-              ;;
-            pnpm-lock.yaml)
-              corepack enable
-              pnpm install --lockfile-only
-              ;;
-            *)
-              echo "::error::Unknown lockfile ${LOCKFILE}"
-              exit 1
-              ;;
-          esac
+          node ../repo-ops/scripts/write-version.mjs "$VERSION"
 
       - name: "Verify the merged tree"
         id: verify
@@ -255,39 +279,15 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           set -euo pipefail
-          config=".github/fork-release.json"
-          version_path=$(jq -r '.versionFields[] | select(has("field")) | .path' "$config" | head -n 1)
-          version_field=$(jq -r '.versionFields[] | select(has("field")) | .field' "$config" | head -n 1)
-          if [ -n "$version_path" ]; then
-            case "$version_path" in
-              *.json)
-                actual=$(jq -r ".${version_field}" "$version_path")
-                ;;
-              *)
-                actual=$(sed -n 's/^[[:space:]]*version:[[:space:]]*//p' "$version_path" | head -n 1)
-                ;;
-            esac
-            if [ "$actual" != "$VERSION" ]; then
-              echo "::error::${version_path} holds ${actual}, but the plan says ${VERSION}."
-              exit 1
-            fi
-          fi
-          for key in install test build pack; do
-            command=$(jq -r --arg key "$key" '.[$key] // ""' "$config")
-            if [ -z "$command" ]; then
-              continue
-            fi
-            echo "::group::${key}: ${command}"
-            bash -euo pipefail -c "$command"
-            echo "::endgroup::"
-          done
+          node ../repo-ops/scripts/verify-version.mjs "$VERSION"
+          node ../repo-ops/scripts/build.mjs
 
       - name: "Commit the sync"
         id: commit
         if: steps.plan.outputs.action != 'skip'
         working-directory: fork
         env:
-          TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           set -euo pipefail
@@ -295,7 +295,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "::notice::No change to commit."
           else
-            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync ${TAG} and release ${VERSION}"
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync ${UPSTREAM_LABEL} and release ${VERSION}"
           fi
 
       - name: "Tag the release and push"
@@ -309,13 +309,12 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git tag -f "$TAG_TAG"
           branch="${DEFAULT_BRANCH:-}"
           if [ -z "$branch" ]; then
             branch=$(gh api "repos/${REPO}" --jq .default_branch)
           fi
           git push origin "HEAD:${branch}"
-          git push origin "refs/tags/${TAG_TAG}"
+          node ../repo-ops/scripts/create-tag.mjs "$TAG_TAG"
 
       - name: "Publish the release"
         id: publish
@@ -324,12 +323,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM: ${{ steps.config.outputs.upstream }}
-          TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
+          UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
+          VERSION: ${{ steps.plan.outputs.version }}
           TAG_TAG: ${{ steps.plan.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          config=".github/fork-release.json"
           notes="$RUNNER_TEMP/notes.md"
           previous=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""')
           if [ -z "$previous" ]; then
@@ -337,37 +337,38 @@ jobs:
           else
             changelog="https://github.com/${REPO}/compare/${previous}...${TAG_TAG}"
           fi
-          body=$(gh api "repos/${UPSTREAM}/releases/tags/${TAG}" --jq .body \
-            | grep -v '^\*\*Full Changelog\*\*:' || true)
-          {
-            echo "Synced upstream ${TAG}."
-            echo "Dataset commit: $(git rev-parse HEAD)."
-            if [ -n "$body" ]; then
+          if [ -n "$UPSTREAM_BRANCH" ]; then
+            {
+              echo "Synced upstream branch ${UPSTREAM_BRANCH}."
+              echo "Dataset commit: $(git rev-parse HEAD)."
               echo ""
-              printf '%s\n' "$body"
-            fi
-            echo ""
-            echo "**Full Changelog**: ${changelog}"
-          } > "$notes"
-          assets=()
-          while IFS= read -r asset; do
-            assets+=("$asset")
-          done < <(jq -r '.assets[]' "$config")
-          pack=$(jq -r '.pack // ""' "$config")
-          if [ -n "$pack" ]; then
-            assets+=("*.tgz")
+              echo "**Full Changelog**: ${changelog}"
+            } > "$notes"
+          else
+            body=$(gh api "repos/${UPSTREAM}/releases/tags/${UPSTREAM_LABEL}" --jq .body \
+              | grep -v '^\*\*Full Changelog\*\*:' || true)
+            {
+              echo "Synced upstream ${UPSTREAM_LABEL}."
+              echo "Dataset commit: $(git rev-parse HEAD)."
+              if [ -n "$body" ]; then
+                echo ""
+                printf '%s\n' "$body"
+              fi
+              echo ""
+              echo "**Full Changelog**: ${changelog}"
+            } > "$notes"
           fi
-          gh release create "$TAG_TAG" --title "$TAG_TAG" --notes-file "$notes" "${assets[@]}"
+          node ../repo-ops/scripts/create-release.mjs "$TAG_TAG" --version "$VERSION" --notes-file "$notes"
 
       - name: "Report the failure"
         id: report_problem
         if: failure()
         env:
-          TAG: ${{ steps.resolve_upstream_tag.outputs.tag }}
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
         run: |
           set -euo pipefail
           summary="$GITHUB_STEP_SUMMARY"
-          echo "## Upstream sync problem: ${TAG:-unknown}" >> "$summary"
+          echo "## Upstream sync problem: ${UPSTREAM_LABEL:-unknown}" >> "$summary"
           echo "" >> "$summary"
           if [ -f "$RUNNER_TEMP/failure.txt" ]; then
             cat "$RUNNER_TEMP/failure.txt" >> "$summary"

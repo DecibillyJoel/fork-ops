@@ -33,6 +33,7 @@ The caller declares no secret. It passes `secrets: inherit`, and the job never a
 | Field | Meaning |
 | --- | --- |
 | `upstream` | The upstream repository, as `owner/name`. |
+| `upstreamBranch` | The upstream branch to track. An empty value tracks upstream releases instead. |
 | `tagFormat` | How the tag is built from the version. `{version}` or `v{version}`. |
 | `versionFields` | The files and keys that hold the version. |
 | `lockfile` | The lock file to refresh, or none. |

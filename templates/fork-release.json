@@ -1,5 +1,6 @@
 {
   "upstream": "owner/repo",
+  "upstreamBranch": "",
   "tagFormat": "{version}",
   "versionFields": [
     { "path": "manifest.json", "field": "version" },

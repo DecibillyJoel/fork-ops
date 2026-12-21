@@ -31,7 +31,8 @@ const conflictRepo = (extra = {}) => {
   git(root, "add", "-A");
   git(root, "commit", "-am", "upstream bump");
   git(root, "checkout", "main");
-  writeFileSync(join(root, "manifest.json"), JSON.stringify({ version: "0.1.2", minAppVersion: "1.7.2", author: "fork-edited" }, null, "\t"));
+  writeFileSync(join(root, "manifest.json"), JSON.stringify({ version: "0.1.2-fork.1", minAppVersion: "1.7.2", author: "fork-edited" }, null, "\t"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "0.1.2-fork.1", name: "x" }, null, "\t"));
   addFiles(root, extra, "fork");
   git(root, "add", "-A");
   git(root, "commit", "-am", "fork edit");
@@ -52,17 +53,26 @@ test("resolves the version files and leaves fork-only fields intact", () => {
     ],
     lockfile: "none",
   };
-  const version = resolveConflicts({ root, config, base: "0.1.3" });
+  const resolved = resolveConflicts({ root, config });
 
-  assert.match(version, /^0\.1\.3-fork\.\d+$/);
+  assert.deepEqual([...resolved].sort(), ["manifest.json", "package.json"]);
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
-  assert.equal(manifest.version, version);
+  assert.equal(manifest.version, "0.1.2-fork.1");
   assert.equal(manifest.author, "fork-edited");
-  assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, version);
+  assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, "0.1.2-fork.1");
 });
 
 test("refuses a conflicted path outside the allowlist", () => {
   const root = conflictRepo({ "src/index.ts": "source" });
-  const config = { versionFields: [{ path: "manifest.json", field: "version" }], lockfile: "none" };
-  assert.throws(() => resolveConflicts({ root, config, base: "0.1.3" }), /src\//);
+  const config = {
+    versionFields: [
+      { path: "manifest.json", field: "version" },
+      { path: "package.json", field: "version" },
+    ],
+    lockfile: "none",
+  };
+  assert.throws(
+    () => resolveConflicts({ root, config }),
+    (error) => error.exitCode === 3 && /src\//.test(error.message),
+  );
 });
