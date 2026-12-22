@@ -129,4 +129,4 @@ npm test
 
 ## License
 
-No license is set for this repository. The scripts are published for reuse through the `v1` tag.
+No license is set for this repository. The scripts are published for reuse through the `v2` tag.
