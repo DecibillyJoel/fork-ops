@@ -46,13 +46,13 @@ function setJsonField(object, field, version, path) {
   const keys = field.split(".");
   let target = object;
   for (const key of keys.slice(0, -1)) {
-    if (target === null || typeof target !== "object" || !(key in target)) {
+    if (target === null || typeof target !== "object" || !Object.hasOwn(target, key)) {
       throw new Error(`Missing field ${field} in ${path}`);
     }
     target = target[key];
   }
   const last = keys[keys.length - 1];
-  if (target === null || typeof target !== "object" || !(last in target)) {
+  if (target === null || typeof target !== "object" || !Object.hasOwn(target, last)) {
     throw new Error(`Missing field ${field} in ${path}`);
   }
   target[last] = version;

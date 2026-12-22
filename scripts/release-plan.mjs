@@ -4,6 +4,7 @@ import { parseTag, compareTags, bumpPatch, formatTag } from "./normalize-tag.mjs
 import { nextForkVersion } from "./fork-version.mjs";
 
 const FOUR_SEGMENTS = /^\d+\.\d+\.\d+\.\d+/;
+const FORK_VERSION = /^(\d+\.\d+\.\d+)-fork\.\d+$/;
 
 function parseUpstream(tag) {
   const text = typeof tag === "string" ? tag.replace(/^[vV]/, "") : "";
@@ -18,11 +19,12 @@ function parseUpstream(tag) {
 }
 
 function forkVersions(releases, base) {
-  const pattern = new RegExp(`^${base.replace(/\./g, "\\.")}-fork\\.(\\d+)$`);
   const matched = [];
   for (const release of releases) {
     const version = parseTag(release);
-    if (version !== null && pattern.test(version)) {
+    if (version === null) continue;
+    const match = FORK_VERSION.exec(version);
+    if (match !== null && match[1] === base) {
       matched.push(version);
     }
   }

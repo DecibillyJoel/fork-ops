@@ -1,5 +1,5 @@
 # The reusable sync and release workflow. A fork calls it with:
-#   uses: DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@v1
+#   uses: DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@<commit-sha>
 
 name: "Sync and release"
 

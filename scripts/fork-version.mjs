@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { compareTags } from "./normalize-tag.mjs";
 
 const BASE_PATTERN = /^\d+\.\d+\.\d+$/;
+const FORK_PATTERN = /^(\d+\.\d+\.\d+)-fork\.(\d+)$/;
 const USAGE = "Usage: fork-version.mjs <base> [current]";
 
 function stripPrefix(tag) {
@@ -10,9 +11,8 @@ function stripPrefix(tag) {
 }
 
 function countFork(text, base) {
-  const pattern = new RegExp(`^${base.replace(/\./g, "\\.")}-fork\\.(\\d+)$`);
-  const match = pattern.exec(text);
-  return match === null ? 0 : Number(match[1]);
+  const match = FORK_PATTERN.exec(text);
+  return match === null || match[1] !== base ? 0 : Number(match[2]);
 }
 
 export function nextForkVersion({ base, tags = [], current = "" } = {}) {
