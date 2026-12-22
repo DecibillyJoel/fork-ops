@@ -42,20 +42,26 @@ function writeJson(root, path, value, originalText) {
   writeFileSync(join(root, path), `${JSON.stringify(value, null, indent)}\n`);
 }
 
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function setJsonField(object, field, version, path) {
   const keys = field.split(".");
-  let target = object;
-  for (const key of keys.slice(0, -1)) {
-    if (target === null || typeof target !== "object" || !Object.hasOwn(target, key)) {
-      throw new Error(`Missing field ${field} in ${path}`);
-    }
-    target = target[key];
+  if (keys.some((key) => UNSAFE_KEYS.has(key))) {
+    throw new Error(`Unsafe field ${field} in ${path}`);
   }
-  const last = keys[keys.length - 1];
-  if (target === null || typeof target !== "object" || !Object.hasOwn(target, last)) {
+  setJsonFieldAt(object, keys, 0, version, field, path);
+}
+
+function setJsonFieldAt(target, keys, index, version, field, path) {
+  const key = keys[index];
+  if (target === null || typeof target !== "object" || !Object.hasOwn(target, key)) {
     throw new Error(`Missing field ${field} in ${path}`);
   }
-  target[last] = version;
+  if (index === keys.length - 1) {
+    target[key] = version;
+    return;
+  }
+  setJsonFieldAt(target[key], keys, index + 1, version, field, path);
 }
 
 function isYaml(path) {
