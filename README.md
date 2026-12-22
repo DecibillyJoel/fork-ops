@@ -24,7 +24,7 @@ In the repository you want to sync, do five steps:
 4. Delete any `release.yml` that runs on a push. This workflow publishes the release.
 5. Commit and push to the default branch. Check the file against `schema/fork-release.schema.json`.
 
-The caller declares no secret. It passes `secrets: inherit`, and the job never acts on another repository.
+The caller passes no secret. The workflow uses only the repository token and never writes to another repository.
 
 ### Configuration
 
