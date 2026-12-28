@@ -18,7 +18,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: "DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@281bb5eabc1958a1b8bb68f778f880b8cb0e7981" # v3
+    uses: "DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@611c96298e9e5868089f092be46fecfba5bc1a5e" # v3
     with:
       tag: ${{ inputs.tag || '' }}
       force: ${{ inputs.force || false }}
@@ -30,6 +30,6 @@ jobs:
       startsWith(github.event.pull_request.head.ref, 'upstream-sync/')
     permissions:
       contents: write
-    uses: "DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@281bb5eabc1958a1b8bb68f778f880b8cb0e7981" # v3
+    uses: "DecibillyJoel/fork-ops/.github/workflows/sync-release.yml@611c96298e9e5868089f092be46fecfba5bc1a5e" # v3
     with:
       publish: true
