@@ -8,10 +8,11 @@ You keep a fork of someone else's project. Upstream publishes a new release. You
 
 This workflow does that on a daily schedule or on demand. Each fork copies two small files and gets the whole behaviour.
 
-- It merges the upstream release tag into your default branch.
-- It writes a fork version such as `2.1.3-fork.1` into your version files.
-- It runs your build, test and pack commands. A failure stops the run before any commit or tag exists.
-- It tags the release and publishes it with assets.
+- It merges the upstream release tag and writes a fork version such as `2.1.3-fork.1` into your version files.
+- It runs your build, test and pack commands. A failure stops the run before any branch or pull request exists.
+- It pushes the sync commit to branch `upstream-sync/<upstream-label>` and opens a pull request.
+- It stops with a notice when a sync pull request is open for the same upstream label.
+- It creates the tag and publishes the release with assets after the pull request merges.
 - It writes the reason on the run summary page when it cannot merge.
 
 ## Install
@@ -23,6 +24,10 @@ In the repository you want to sync, do five steps:
 3. Delete any local sync workflow.
 4. Delete any `release.yml` that runs on a push. This workflow publishes the release.
 5. Commit and push to the default branch. Check the file against `schema/fork-release.schema.json`.
+
+The template gives the sync job the `contents: write` and `pull-requests: write` permissions. It gives the publish job the `contents: write` permission.
+
+Merge a sync pull request to create the tag and publish the release. On a protected branch, the pull request needs one approval.
 
 The caller passes no secret. The workflow uses only the repository token and never writes to another repository.
 
@@ -64,6 +69,8 @@ In branch mode, do these steps:
 
 The scheduled run uses the cron `17 7 * * *` and takes no input.
 
+A sync run pushes branch `upstream-sync/<upstream-label>` and opens a pull request. A merged sync pull request starts the publish job, which creates the tag and publishes the release. A sync run stops with a notice when a sync pull request is already open.
+
 ## Version rule
 
 A fork release uses `<upstream-patch+1>-fork.<N>`. Upstream `2.1.2` gives `2.1.3-fork.1`. Upstream `v0.26.3` gives `0.26.4-fork.1`.
@@ -97,6 +104,8 @@ An old `v.06-fork.1` tag reads as `6.0.0-fork.1`. It outranks every `0.6.x-fork.
 
 ## Troubleshooting
 
+A skipped run writes a notice in the run log. The notice names the open sync pull request when one exists.
+
 A failed run writes the reason to its summary page. A merge conflict writes the heading below and the list of conflicted paths:
 
 ```
@@ -129,4 +138,4 @@ npm test
 
 ## License
 
-No license is set for this repository. The scripts are published for reuse through the `v2` tag.
+No license is set for this repository. The scripts are published for reuse through the `v3` tag.
