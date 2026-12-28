@@ -14,6 +14,10 @@ on:
         description: "Publish even when a release for the base already exists"
         type: boolean
         default: false
+      publish:
+        description: "Create the tag and the release for a merged sync pull request"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -24,8 +28,10 @@ permissions: {}
 
 jobs:
   sync-release:
+    if: inputs.publish != true
     permissions:
       contents: write
+      pull-requests: write
     runs-on: "ubuntu-latest"
     timeout-minutes: 30
     env:
@@ -47,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
           repository: "DecibillyJoel/fork-ops"
-          ref: "v2"
+          ref: "v3"
           path: "ops"
 
       - name: "Check out the repo-ops scripts"
@@ -151,6 +157,21 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: "Find an open sync pull request"
+        id: open_pr
+        working-directory: fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
+        run: |
+          set -euo pipefail
+          sync_branch="upstream-sync/${UPSTREAM_LABEL}"
+          number=$(gh pr list --head "$sync_branch" --state open --json number --jq '.[0].number // ""')
+          {
+            echo "branch=${sync_branch}"
+            echo "number=${number}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: "Plan the release"
         id: plan
         working-directory: fork
@@ -162,8 +183,17 @@ jobs:
           MERGED: ${{ steps.resolve_upstream.outputs.merged }}
           CHANGED: ${{ steps.resolve_upstream.outputs.changed }}
           TAG_FORMAT: ${{ steps.config.outputs.tag_format }}
+          OPEN_PR: ${{ steps.open_pr.outputs.number }}
         run: |
           set -euo pipefail
+          if [ -n "$OPEN_PR" ]; then
+            {
+              echo "action=skip"
+              echo "version="
+              echo "tag="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -n "$UPSTREAM_BRANCH" ]; then
             if [ "$CHANGED" != "true" ]; then
               {
@@ -221,9 +251,13 @@ jobs:
           TAG_TAG: ${{ steps.plan.outputs.tag }}
           BASE: ${{ steps.resolve_upstream.outputs.base }}
           UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
+          OPEN_PR: ${{ steps.open_pr.outputs.number }}
+          SYNC_BRANCH: ${{ steps.open_pr.outputs.branch }}
         run: |
           set -euo pipefail
-          if [ -n "$UPSTREAM_BRANCH" ]; then
+          if [ -n "$OPEN_PR" ]; then
+            echo "::notice::An open sync pull request already exists: ${SYNC_BRANCH} (#${OPEN_PR})."
+          elif [ -n "$UPSTREAM_BRANCH" ]; then
             echo "::notice::No new commits on upstream branch ${UPSTREAM_BRANCH}."
           else
             echo "::notice::Already released ${TAG_TAG} for base ${BASE}"
@@ -306,35 +340,210 @@ jobs:
             git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync ${UPSTREAM_LABEL} and release ${VERSION}"
           fi
 
-      - name: "Tag the release and push"
-        id: tag
+      - name: "Push the sync branch and open a pull request"
+        id: open_pull_request
         if: steps.plan.outputs.action != 'skip'
         working-directory: fork
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SYNC_BRANCH: ${{ steps.open_pr.outputs.branch }}
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
+          VERSION: ${{ steps.plan.outputs.version }}
           TAG_TAG: ${{ steps.plan.outputs.tag }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          branch="${DEFAULT_BRANCH:-}"
-          if [ -z "$branch" ]; then
-            branch=$(gh api "repos/${REPO}" --jq .default_branch)
+          base="${DEFAULT_BRANCH:-}"
+          if [ -z "$base" ]; then
+            base=$(gh api "repos/${REPO}" --jq .default_branch)
           fi
-          git push origin "HEAD:${branch}"
-          node ../repo-ops/scripts/create-tag.mjs "$TAG_TAG"
+          git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          title="Sync ${UPSTREAM_LABEL} and release ${VERSION}"
+          body=$(printf '%s\n' \
+            "Merges upstream ${UPSTREAM_LABEL} into ${base}." \
+            "" \
+            "Fork version: ${VERSION}" \
+            "Tag after merge: ${TAG_TAG}" \
+            "" \
+            "The workflow creates the tag and the GitHub release after the merge.")
+          gh pr create --repo "$REPO" --base "$base" --head "$SYNC_BRANCH" --title "$title" --body "$body"
+
+      - name: "Report the failure"
+        id: report_problem
+        if: failure()
+        env:
+          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
+        run: |
+          set -euo pipefail
+          summary="$GITHUB_STEP_SUMMARY"
+          echo "## Upstream sync problem: ${UPSTREAM_LABEL:-unknown}" >> "$summary"
+          echo "" >> "$summary"
+          if [ -f "$RUNNER_TEMP/failure.txt" ]; then
+            cat "$RUNNER_TEMP/failure.txt" >> "$summary"
+            echo "" >> "$summary"
+          fi
+          if [ -f "$RUNNER_TEMP/conflicts.txt" ]; then
+            {
+              echo "Conflicting paths:"
+              echo '```'
+              cat "$RUNNER_TEMP/conflicts.txt"
+              echo '```'
+              echo ""
+            } >> "$summary"
+          fi
+          echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$summary"
+          echo "Wrote the report to the run summary."
+
+  publish-release:
+    if: inputs.publish == true
+    permissions:
+      contents: write
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 30
+    steps:
+      - name: "Check out the merged default branch"
+        id: checkout_fork
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+          path: "fork"
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: "Check out the fork-ops scripts"
+        id: checkout_ops
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+          repository: "DecibillyJoel/fork-ops"
+          ref: "v3"
+          path: "ops"
+
+      - name: "Check out the repo-ops scripts"
+        id: checkout_repo_ops
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+          repository: "DecibillyJoel/repo-ops"
+          ref: "v2"
+          path: "repo-ops"
+
+      - name: "Set the git identity"
+        id: identity
+        working-directory: fork
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: "Configure git authentication"
+        id: auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh auth setup-git
+
+      - name: "Read the fork config"
+        id: config
+        working-directory: fork
+        run: |
+          set -euo pipefail
+          config=".github/fork-release.json"
+          if [ ! -f "$config" ]; then
+            echo "::error::No .github/fork-release.json"
+            exit 1
+          fi
+          {
+            echo "node_version=$(jq -r .nodeVersion "$config")"
+            echo "upstream=$(jq -r .upstream "$config")"
+            echo "upstream_branch=$(jq -r '.upstreamBranch // ""' "$config")"
+            echo "tag_format=$(jq -r .tagFormat "$config")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: "Set up Node"
+        id: setup_node
+        uses: "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" # v7.2.0
+        with:
+          node-version: ${{ steps.config.outputs.node_version }}
+
+      - name: "Install the fork-ops scripts"
+        id: install_ops
+        working-directory: ops
+        run: npm ci
+
+      - name: "Install the repo-ops scripts"
+        id: install_repo_ops
+        working-directory: repo-ops
+        run: npm ci
+
+      - name: "Resolve the merged release"
+        id: resolve
+        working-directory: fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          prefix="upstream-sync/"
+          if [[ "$HEAD_REF" != "${prefix}"?* ]]; then
+            echo "::error::Branch ${HEAD_REF} is not a sync branch."
+            exit 1
+          fi
+          label="${HEAD_REF#"${prefix}"}"
+          state=$(node ../repo-ops/scripts/catch-up-state.mjs)
+          version=$(jq -r .version <<<"$state")
+          tag=$(jq -r .tag <<<"$state")
+          actions=$(jq -r '.actions | join(",")' <<<"$state")
+          {
+            echo "upstream_label=${label}"
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "actions=${actions}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Merged sync for upstream ${label}."
+          echo "Version: ${version}"
+          echo "Tag: ${tag}"
+          echo "Actions: ${actions}"
+
+      - name: "Stop when the release exists"
+        id: skip
+        if: steps.resolve.outputs.actions == ''
+        env:
+          TAG_TAG: ${{ steps.resolve.outputs.tag }}
+        run: echo "::notice::The tag and release already exist for ${TAG_TAG}."
+
+      - name: "Verify the merged tree"
+        id: verify
+        if: contains(steps.resolve.outputs.actions, 'create-release')
+        working-directory: fork
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          node ../repo-ops/scripts/verify-version.mjs "$VERSION"
+          node ../repo-ops/scripts/build.mjs
+
+      - name: "Create the tag"
+        id: create_tag
+        if: contains(steps.resolve.outputs.actions, 'create-tag')
+        working-directory: fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_TAG: ${{ steps.resolve.outputs.tag }}
+        run: node ../repo-ops/scripts/create-tag.mjs "$TAG_TAG"
 
       - name: "Publish the release"
         id: publish
-        if: steps.plan.outputs.action != 'skip'
+        if: contains(steps.resolve.outputs.actions, 'create-release')
         working-directory: fork
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM: ${{ steps.config.outputs.upstream }}
           UPSTREAM_BRANCH: ${{ steps.config.outputs.upstream_branch }}
-          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
-          VERSION: ${{ steps.plan.outputs.version }}
-          TAG_TAG: ${{ steps.plan.outputs.tag }}
+          UPSTREAM_LABEL: ${{ steps.resolve.outputs.upstream_label }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG_TAG: ${{ steps.resolve.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -372,24 +581,11 @@ jobs:
         id: report_problem
         if: failure()
         env:
-          UPSTREAM_LABEL: ${{ steps.resolve_upstream.outputs.upstream_label }}
+          UPSTREAM_LABEL: ${{ steps.resolve.outputs.upstream_label }}
         run: |
           set -euo pipefail
           summary="$GITHUB_STEP_SUMMARY"
-          echo "## Upstream sync problem: ${UPSTREAM_LABEL:-unknown}" >> "$summary"
+          echo "## Release problem: ${UPSTREAM_LABEL:-unknown}" >> "$summary"
           echo "" >> "$summary"
-          if [ -f "$RUNNER_TEMP/failure.txt" ]; then
-            cat "$RUNNER_TEMP/failure.txt" >> "$summary"
-            echo "" >> "$summary"
-          fi
-          if [ -f "$RUNNER_TEMP/conflicts.txt" ]; then
-            {
-              echo "Conflicting paths:"
-              echo '```'
-              cat "$RUNNER_TEMP/conflicts.txt"
-              echo '```'
-              echo ""
-            } >> "$summary"
-          fi
           echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "$summary"
           echo "Wrote the report to the run summary."
